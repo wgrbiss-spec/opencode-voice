@@ -91,6 +91,23 @@ const VozPt = Rpc.define({
         },
       },
     },
+    debugLog: {
+      input: {
+        type: 'object',
+        properties: {
+          event: { type: 'string' },
+          data: { type: 'object', additionalProperties: true },
+        },
+        required: ['event'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+        additionalProperties: false,
+      },
+    },
   },
   events: {},
 })
@@ -162,7 +179,9 @@ type Dictation = {
   draining: boolean
   stopped: boolean
   discarding: boolean
+  restarted: boolean
   baseline: string
+  startedAt: number
   watchTimer: ReturnType<typeof setInterval> | null
   audio: any
   sampleBuffer: Float32Array
@@ -175,17 +194,140 @@ function windowSetup(ctx: any) {
   const [progress, setProgress] = createSignal(0)
   const [inlineReady, setInlineReady] = createSignal(false)
   let current: Dictation | null = null
+  let starting = false
+  // Composer capturado do `show` da pílula: na sessão nova (antes da primeira
+  // mensagem) `ctx.screen.current()` ainda não existe, mas o host já entrega
+  // o composer certo nesta chamada — é ele que habilita ditar desde a 1ª frase.
+  let activeComposer: any = null
+  let lastCapturedComposer: any = null
+  let activeServerId: string | null = null
+  let activeDirectory: string | null = null
+  let activeSessionId: string | null = null
 
   const rpc = () => ctx.client.rpc(VozPt)
 
+  // Diagnóstico do ditado (options.debug): eventos via RPC debugLog para
+  // ~/.local/share/opencode/voz-pt-debug.log no servidor. Silencioso se off.
+  const DEBUG = ctx.options?.debug === true
+  const setupGen = (() => {
+    if (typeof window === 'undefined') return 0
+    const w = window as unknown as { __vozPtSetupGen?: number }
+    w.__vozPtSetupGen = (w.__vozPtSetupGen ?? 0) + 1
+    return w.__vozPtSetupGen
+  })()
+  let pushLogCount = 0
+  function dbg(event: string, data: Record<string, unknown> = {}) {
+    if (!DEBUG) return
+    try {
+      void (rpc() as any)
+        .debugLog({ event, data: { gen: setupGen, ...data } })
+        .catch(() => {})
+    } catch {
+      // diagnóstico nunca derruba o ditado
+    }
+  }
+  dbg('setup', {
+    screenCurrent: Boolean(ctx.screen?.current?.()),
+    sessionId: ctx.sessions?.current?.()?.id ?? null,
+  })
+
+  function resolveComposer() {
+    return ctx.screen.current()?.composer ?? activeComposer
+  }
+
+  /**
+   * Migração de composer: na sessão nova, a tela real monta segundos depois
+   * e o objeto do composer muda (o antigo zera o texto, o que parecia um
+   * envio e desligava o ditado). Ao trocar, adota o composer vivo e
+   * reescreve nele o que já foi ditado, sem parar a gravação.
+   * @returns {boolean} true se migrou nesta chamada
+   */
+  function migrateComposer(s: Dictation) {
+    const live = resolveComposer()
+    if (!live || live === s.composer) return false
+    s.composer = live
+    activeComposer = live
+    const currentText = live.text()
+    const dictated = joinText(s.committed, s.partial)
+    if (dictated && !currentText.includes(dictated)) {
+      const merged = joinText(currentText, dictated)
+      live.setText(merged)
+      s.lastWritten = merged
+      s.baseline = merged
+    } else {
+      s.lastWritten = currentText
+      s.baseline = currentText
+    }
+    s.base = currentText
+    dbg('migrate-composer', { textLen: currentText.length })
+    return true
+  }
+
+  // Rolagem automática do editor do composer para o fim do texto enquanto o
+  // ditado cresce (o host rola por dentro; sem isso o texto transcrito fica
+  // escondido abaixo da barra de rolagem). Só ajusta scrollTop — nunca
+  // observa mutações — e é chamado após cada escrita no rascunho.
+  function findComposerEditor(): HTMLElement | null {
+    if (typeof document === 'undefined') return null
+    try {
+      const btn = document.querySelector('button[data-voz-pt="1"]')
+      let node: Element | null = btn?.parentElement ?? document.body
+      for (let depth = 0; depth < 8 && node; depth++) {
+        const editor = node.querySelector?.('[contenteditable="true"], [role="textbox"], textarea')
+        if (editor) return editor as HTMLElement
+        node = node.parentElement
+      }
+      return (document.querySelector('[contenteditable="true"]') as HTMLElement | null) ?? null
+    } catch {
+      return null
+    }
+  }
+
+  function scrollComposerToEnd() {
+    const editor = findComposerEditor()
+    if (!editor) return
+    const scroll = (el: Element | null) => {
+      const he = el as HTMLElement | null
+      if (!he) return
+      try {
+        if (he.scrollHeight > he.clientHeight + 1) he.scrollTop = he.scrollHeight
+      } catch {
+        // elemento sem rolagem
+      }
+    }
+    scroll(editor)
+    let node: Element | null = editor.parentElement
+    for (let depth = 0; depth < 6 && node && node !== document.body; depth++) {
+      scroll(node)
+      node = node.parentElement
+    }
+  }
+
+  function keepEndVisible() {
+    try {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          scrollComposerToEnd()
+          requestAnimationFrame(scrollComposerToEnd)
+        })
+      } else if (typeof setTimeout === 'function') {
+        setTimeout(scrollComposerToEnd, 0)
+      }
+    } catch {
+      // sem DOM disponível
+    }
+  }
+
   function writeDraft(s: Dictation) {
+    if (migrateComposer(s)) return
     if (s.mode !== 'replace') return
     const text = joinText(s.base, joinText(s.committed, s.partial))
     const currentText = s.composer.text()
     if (currentText !== s.lastWritten) {
-      // Rascunho esvaziado = o usuário clicou enviar (ou apagou tudo): para
-      // o ditado na hora, sem escrever mais nada no rascunho novo.
+      // Rascunho esvaziado = envio do usuário (ou reset da sessão nova):
+      // recupera o reset precoce; fora isso, para sem escrever no rascunho novo.
       if (currentText === '' && s.lastWritten !== '') {
+        if (recoverFromReset(s)) return
         stopForSend(s)
         return
       }
@@ -196,11 +338,32 @@ function windowSetup(ctx: any) {
     s.composer.setText(text)
     s.lastWritten = text
     s.baseline = text
+    keepEndVisible()
+  }
+
+  /**
+   * Reset precoce do mesmo composer (montagem da sessão nova zera o
+   * rascunho por baixo, sem ser envio): se ainda nenhuma frase foi
+   * commitada e faz <8 s do início, reescreve base+parcial e segue gravando
+   * em vez de desligar. Depois disso (ou com frase commitada), o zero é
+   * tratado como envio de verdade.
+   * @returns {boolean} true se recuperou do reset
+   */
+  function recoverFromReset(s: Dictation) {
+    if (s.committed || Date.now() - s.startedAt > 8_000) return false
+    const restored = joinText(s.base, s.partial)
+    s.composer.setText(restored)
+    s.lastWritten = restored
+    s.baseline = restored
+    keepEndVisible()
+    dbg('recover-reset', { elapsedMs: Date.now() - s.startedAt, partialLen: s.partial.length })
+    return true
   }
 
   /** Envio detectado (rascunho zerado pelo host): encerra e descarta o áudio em fila. */
   function stopForSend(s: Dictation) {
     if (s.stopped) return
+    dbg('stop-for-send', { elapsedMs: Date.now() - s.startedAt, committedLen: s.committed.length, partialLen: s.partial.length })
     s.stopped = true
     s.discarding = true
     s.queue.length = 0
@@ -221,6 +384,7 @@ function windowSetup(ctx: any) {
         s.baseline = s.composer.text()
         // Mantém o fim do texto visível na rolagem interna do editor do host.
         try { s.composer.focus() } catch { /* sem foco disponível */ }
+        keepEndVisible()
       }
       return
     }
@@ -234,6 +398,7 @@ function windowSetup(ctx: any) {
     writeDraft(s)
     if (endpoint) {
       try { s.composer.focus() } catch { /* sem foco disponível */ }
+      keepEndVisible()
     }
   }
 
@@ -243,8 +408,27 @@ function windowSetup(ctx: any) {
     try {
       while (s.queue.length > 0 && !s.discarding) {
         const chunk = s.queue.shift()!
-        const result = await rpc().streamPush({ streamId: s.streamId!, audioBase64: chunk })
-        if (!s.stopped) onResult(s, result.text, result.endpoint)
+        try {
+          const result = await rpc().streamPush({ streamId: s.streamId!, audioBase64: chunk })
+          if (pushLogCount < 3) {
+            pushLogCount += 1
+            dbg('push-result', { n: pushLogCount, textLen: result.text.length, endpoint: result.endpoint })
+          }
+          if (!s.stopped) onResult(s, result.text, result.endpoint)
+        } catch (error) {
+          const message = String((error as any)?.message ?? error ?? '')
+          const lostSession = message.includes('no_session') || message.includes('Sessão de ditado')
+          dbg('push-error', { message, lostSession })
+          if (!lostSession || s.restarted || s.stopped) throw error
+          // Sessão de streaming perdida (troca de instância/locação ou restart
+          // do servidor no meio): abre uma nova e reenvia o bloco, em vez de
+          // encerrar o ditado sem texto.
+          s.restarted = true
+          const started = await rpc().streamStart({})
+          if (started.status !== 'ready' || !started.streamId) throw error
+          s.streamId = started.streamId
+          s.queue.unshift(chunk)
+        }
       }
     } catch (error) {
       if (!s.stopped) fail(s, error)
@@ -255,6 +439,7 @@ function windowSetup(ctx: any) {
 
   function fail(s: Dictation, error: unknown) {
     s.stopped = true
+    dbg('fail', { error: errorText(error) })
     if (s.watchTimer) clearInterval(s.watchTimer)
     s.watchTimer = null
     cleanupAudio(s)
@@ -289,8 +474,88 @@ function windowSetup(ctx: any) {
   }
 
   async function start() {
-    const composer = ctx.screen.current()?.composer
+    if (starting) return
+    starting = true
+    try {
+    let composer = resolveComposer()
+    if (!ctx.screen.current()?.composer) {
+      // Sessão nova (Home/draft): a tela da sessão ainda não montou e as
+      // escritas no composer provisório não vingam (draft nunca carrega).
+      // Cria a sessão e roteia a janela para ela antes de gravar, para a
+      // primeira mensagem já nascer ditada numa sessão real.
+      // Sessão recém-aberta ainda montando: aguarda a tela dela em vez de
+      // criar outra sessão (o usuário quer ditar na conversa que abriu).
+      // Se a aba ativa é um rascunho de conversa nova, não há sessão de API
+      // para esperar: cria a sessão direto (sem fase de carregamento aqui —
+      // o áudio é carregado uma única vez, depois de a sessão abrir).
+      const tabsBefore = ctx.tabs?.list?.() ?? []
+      const draftTab = tabsBefore.find((t: any) => t?.active && !t.session)
+      if (!draftTab) {
+        // Sessão recém-aberta ainda montando: aguarda a tela dela um pouco.
+        for (let i = 0; i < 24 && !ctx.screen.current()?.composer; i++) {
+          if (i >= 8 && !ctx.sessions?.current?.()) break
+          await sleep(150)
+        }
+      }
+      composer = resolveComposer()
+      const hasSession = Boolean(ctx.sessions?.current?.())
+      dbg('start-no-session-screen', { hasActiveComposer: Boolean(composer), hasSession, tabs: tabsBefore.length, draftTab: Boolean(draftTab) })
+      try {
+        if (!hasSession) {
+        const serverId = activeServerId ?? ctx.servers?.list?.()[0]?.id ?? null
+        const created = await ctx.client?.session?.create?.(
+          activeDirectory ? { location: { directory: activeDirectory } } : {},
+        )
+        const newId = created?.id
+        if (serverId && newId) {
+          // Ordem correta (sugestão do usuário): a aba de rascunho da conversa
+          // nova já está anotada em `draftTab.key`; abre a sessão criada com
+          // foco, espera ELA ficar ativa e só então fecha a aba anotada.
+          // Fechar a aba anotada antes de a nova ficar ativa fazia o app cair
+          // na aba anterior (a conversa errada) e o ditado ia parar nela.
+          ctx.tabs?.open({ server: serverId, id: newId }, { focus: true })
+          dbg('session-created-opened', { sessionId: newId, draftTabKey: draftTab?.key ?? null })
+          let activeNew = false
+          for (let i = 0; i < 40; i++) {
+            activeNew = Boolean(ctx.screen.current()?.composer && ctx.sessions?.current?.()?.id === newId)
+            if (activeNew) break
+            await sleep(150)
+          }
+          if (activeNew && draftTab?.key) {
+            try {
+              const stillOpen = (ctx.tabs?.list?.() ?? []).some((t: any) => t?.key === draftTab.key)
+              if (stillOpen) ctx.tabs?.close?.(draftTab.key)
+            } catch { /* aba já fechada */ }
+            // Se fechar a aba anotada tirar o foco da sessão nova, refoca-a.
+            await sleep(120)
+            if (ctx.sessions?.current?.()?.id !== newId) {
+              const newTab = (ctx.tabs?.list?.() ?? []).find((t: any) => t?.session?.id === newId)
+              if (newTab?.key) {
+                try { ctx.tabs?.focus?.(newTab.key) } catch { /* aba já fechada */ }
+              }
+              for (let i = 0; i < 20; i++) {
+                if (ctx.screen.current()?.composer && ctx.sessions?.current?.()?.id === newId) break
+                await sleep(150)
+              }
+            }
+          }
+          activeNew = Boolean(ctx.screen.current()?.composer && ctx.sessions?.current?.()?.id === newId)
+          dbg('session-active-check', { newId, activeId: ctx.sessions?.current?.()?.id ?? null, activeNew, closedDraftTab: Boolean(draftTab?.key) })
+          // Só dita se a sessão ativa for mesmo a criada — nunca na conversa errada.
+          composer = activeNew ? resolveComposer() : null
+        }
+        }
+      } catch (error) {
+        dbg('session-create-failed', { error: errorText(error) })
+      }
+    }
+    dbg('start', {
+      viaScreen: Boolean(ctx.screen.current()?.composer),
+      sessionId: ctx.sessions?.current?.()?.id ?? null,
+      pending: ctx.sessions?.current?.()?.pending ?? null,
+    })
     if (!composer) {
+      setPhase('idle')
       ctx.toast.show({ variant: 'error', title: 'Sem composer', description: 'Abra uma sessão para ditar.' })
       return
     }
@@ -307,7 +572,9 @@ function windowSetup(ctx: any) {
       draining: false,
       stopped: false,
       discarding: false,
+      restarted: false,
       baseline: base,
+      startedAt: Date.now(),
       watchTimer: null,
       audio: null,
       sampleBuffer: new Float32Array(CHUNK_SAMPLES),
@@ -318,6 +585,7 @@ function windowSetup(ctx: any) {
     setProgress(0)
     try {
       s.streamId = await ensureStream(s)
+      dbg('stream-ready', { streamId: String(s.streamId).slice(0, 8) })
       if (s.stopped) return
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
@@ -351,18 +619,21 @@ function windowSetup(ctx: any) {
           }
         }
       }
+      dbg('recording')
       setPhase('recording')
       // Vigia do envio: se o host zerar o rascunho (clique em enviar/Enter),
       // encerra o ditado em até ~250 ms e descarta o áudio em fila — sem
       // escrever no rascunho novo. Só volta a ditar no próximo clique.
       s.watchTimer = setInterval(() => {
         if (s.stopped) return
+        if (migrateComposer(s)) return
         const text = s.composer.text()
         const expected = s.mode === 'replace' ? s.lastWritten : s.baseline
         if (text === expected) return
         if (text === '' && expected !== '') {
-          stopForSend(s)
+          if (!recoverFromReset(s)) stopForSend(s)
         } else if (s.mode === 'replace') {
+          dbg('watcher-edit-switch', { textLen: text.length })
           s.mode = 'insert'
           s.baseline = text
         }
@@ -371,11 +642,15 @@ function windowSetup(ctx: any) {
     } catch (error) {
       if (!s.stopped) fail(s, error)
     }
+    } finally {
+      starting = false
+    }
   }
 
-  async function stop() {
+  async function stop(reason = 'toggle') {
     const s = current
     if (!s) return
+    dbg('stop', { reason, elapsedMs: Date.now() - s.startedAt, committedLen: s.committed.length })
     current = null
     s.stopped = true
     if (s.watchTimer) clearInterval(s.watchTimer)
@@ -400,8 +675,10 @@ function windowSetup(ctx: any) {
             } else {
               s.composer.insert(finalText + ' ')
             }
+            keepEndVisible()
           } else {
             s.composer.insert(finalText + ' ')
+            keepEndVisible()
           }
         }
       }
@@ -414,13 +691,35 @@ function windowSetup(ctx: any) {
   }
 
   const toggle = () => {
-    if (phase() === 'idle') void start()
-    else void stop()
+    if (phase() === 'idle') {
+      if (!starting) void start()
+    } else void stop()
   }
 
   ctx.add(ComposerPill, {
     id: 'dictate',
-    show: () => {
+    show: (input: any) => {
+      const currentSession = ctx.sessions?.current?.()
+      if (
+        input?.screen?.composer &&
+        (!currentSession || !input.session?.id || input.session.id === currentSession.id || input.session.pending)
+      ) {
+        activeComposer = input.screen.composer
+        if (input.session?.server?.id) activeServerId = input.session.server.id
+        if (input.session?.directory) activeDirectory = input.session.directory
+        activeSessionId = input.session?.id ?? null
+        if (lastCapturedComposer !== input.screen.composer) {
+          lastCapturedComposer = input.screen.composer
+          dbg('pill-capture', { sessionId: input.session?.id ?? null, pending: input.session?.pending ?? null })
+        }
+      }
+      const runPill = () => {
+        if (input?.screen?.composer) activeComposer = input.screen.composer
+        if (input?.session?.id) activeSessionId = input.session.id
+        if (input?.session?.server?.id) activeServerId = input.session.server.id
+        if (input?.session?.directory) activeDirectory = input.session.directory
+        toggle()
+      }
       if (inlineReady()) return undefined // botão inline (junto ao enviar) já está no DOM
       const ph = phase()
       if (ph === 'recording') {
@@ -430,7 +729,7 @@ function windowSetup(ctx: any) {
           label: text ? `● ${text.slice(-48)}` : '● Ouvindo… (toque p/ parar)',
           tone: 'danger' as const,
           title: 'Ditado ao vivo em português — toque para parar',
-          run: toggle,
+          run: runPill,
         }
       }
       if (ph === 'preparing') {
@@ -438,7 +737,7 @@ function windowSetup(ctx: any) {
           icon: ctx.icons.mic,
           label: `Baixando modelo… ${Math.round(progress() * 100)}%`,
           title: 'Ditado ao vivo — preparando o modelo (toque para cancelar)',
-          run: toggle,
+          run: runPill,
         }
       }
       if (ph === 'stopping') {
@@ -448,7 +747,7 @@ function windowSetup(ctx: any) {
         icon: ctx.icons.mic,
         label: 'Ditar PT',
         title: 'Ditar em português ao vivo (texto no rascunho, sem enviar)',
-        run: toggle,
+        run: runPill,
       }
     },
   })
@@ -644,7 +943,7 @@ function windowSetup(ctx: any) {
     if (ownsInline && typeof document !== 'undefined') {
       document.querySelectorAll('button[data-voz-pt="1"]').forEach((node) => node.remove())
     }
-    if (current) void stop()
+    if (current) void stop('cleanup')
   }
 }
 

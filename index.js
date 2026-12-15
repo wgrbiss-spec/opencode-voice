@@ -17,7 +17,8 @@
  */
 import { Plugin } from '@opencode/plugin'
 import { randomUUID } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { normalizeConfig } from './lib/config.js'
 import { WhisperEngine } from './lib/engine.js'
@@ -38,6 +39,37 @@ function pcm16ToFloat32(buffer) {
 
 const WHISPER_MODELS = MODEL_IDS.filter((id) => id !== 'streaming-pt')
 
+/**
+ * Log de diagnóstico do ditado (somente com `options.debug === true`):
+ * linhas JSON em ~/.local/share/opencode/voz-pt-debug.log (ou
+ * $VOZ_PT_DEBUG_LOG). A GUI chama via RPC `debugLog`; o servidor registra
+ * os próprios eventos de streaming. Nunca bloqueia o fluxo.
+ */
+function writeDebug(source, event, data) {
+  const file =
+    process.env.VOZ_PT_DEBUG_LOG || path.join(os.homedir(), '.local', 'share', 'opencode', 'voz-pt-debug.log')
+  const line = JSON.stringify({ ts: new Date().toISOString(), source, event, data: data ?? {} }) + '\n'
+  void mkdir(path.dirname(file), { recursive: true })
+    .then(() => appendFile(file, line))
+    .catch(() => {})
+}
+
+/**
+ * Sessões de streaming compartilhadas entre instâncias do plugin no mesmo
+ * processo do servidor: durante a montagem de uma sessão nova, `streamStart`
+ * e `streamPush` podem cair em instâncias/locações diferentes; com mapa por
+ * instância, o push devolvia `no_session` e o ditado caía sem gerar texto.
+ * Um único timer de limpeza por processo (globalThis, à prova de módulo
+ * carregado por caminhos diferentes).
+ */
+const sharedStreamSessions = (() => {
+  const g = /** @type {any} */ (globalThis)
+  if (!g.__vozPtStreamSessions) {
+    g.__vozPtStreamSessions = { sessions: new Map(), idleMs: 120_000, timer: null }
+  }
+  return g.__vozPtStreamSessions
+})()
+
 export default Plugin.define({
   id: 'voz-pt',
   async setup(ctx) {
@@ -52,12 +84,22 @@ export default Plugin.define({
     const streaming = new StreamingEngine({ logger })
 
     // --- Ditado ao vivo (GUI): espelho do stream-route do DSH via RPC ---
-    const sessions = new Map()
-    const cleanup = setInterval(() => {
-      const now = Date.now()
-      for (const [id, s] of sessions) if (now - s.lastUsed > config.streamingIdleMs) sessions.delete(id)
-    }, 15_000)
-    cleanup.unref?.()
+    // Mapa compartilhado entre instâncias (ver sharedStreamSessions acima).
+    const sessions = sharedStreamSessions.sessions
+    sharedStreamSessions.idleMs = config.streamingIdleMs
+    const debugEnabled = /** @type {any} */ (ctx.options)?.debug === true
+    const serverDebug = (event, data) => {
+      if (debugEnabled) writeDebug('server', event, { loc: ctx.location?.directory, ...data })
+    }
+    if (!sharedStreamSessions.timer) {
+      sharedStreamSessions.timer = setInterval(() => {
+        const now = Date.now()
+        for (const [id, s] of sessions) {
+          if (now - s.lastUsed > sharedStreamSessions.idleMs) sessions.delete(id)
+        }
+      }, 15_000)
+      sharedStreamSessions.timer.unref?.()
+    }
 
     const rpcRegistration = await ctx.rpc.register(VozPt, {
       streamPrepare: async () => {
@@ -78,7 +120,8 @@ export default Plugin.define({
             Math.min(4, config.threads),
           )
           const streamId = randomUUID()
-          sessions.set(streamId, { ...session, createdAt: Date.now(), lastUsed: Date.now() })
+          sessions.set(streamId, { ...session, createdAt: Date.now(), lastUsed: Date.now(), pushCount: 0 })
+          serverDebug('streamStart.ready', { streamId: streamId.slice(0, 8) })
           return { status: 'ready', streamId }
         } catch (error) {
           return { status: 'error', error: String(error?.message ?? error) }
@@ -86,26 +129,45 @@ export default Plugin.define({
       },
       streamPush: async (input, context) => {
         const session = sessions.get(input.streamId)
-        if (!session) return context.error('no_session', 'Sessão de ditado expirada.', { streamId: input.streamId })
+        if (!session) {
+          serverDebug('streamPush.no_session', { streamId: String(input.streamId).slice(0, 8) })
+          return context.error('no_session', 'Sessão de ditado expirada.', { streamId: input.streamId })
+        }
         session.lastUsed = Date.now()
         if (session.lastUsed - session.createdAt > config.streamingMaxSeconds * 1000) {
           sessions.delete(input.streamId)
+          serverDebug('streamPush.max_seconds', { streamId: String(input.streamId).slice(0, 8) })
           return context.error('no_session', 'Tempo máximo de ditado atingido.', { streamId: input.streamId })
         }
         const buffer = Buffer.from(input.audioBase64 ?? '', 'base64')
         if (buffer.length === 0 || buffer.length % 2 !== 0) return { text: '', endpoint: false }
         const result = streaming.feed(session, pcm16ToFloat32(buffer))
+        session.pushCount = (session.pushCount ?? 0) + 1
+        if (session.pushCount <= 3) {
+          serverDebug('streamPush.ok', { n: session.pushCount, textLen: result.text.length, endpoint: result.endpoint })
+        }
         return { text: result.text, endpoint: result.endpoint }
       },
       streamStop: async (input, context) => {
         const session = sessions.get(input.streamId)
-        if (!session) return context.error('no_session', 'Sessão de ditado expirada.', { streamId: input.streamId })
+        if (!session) {
+          serverDebug('streamStop.no_session', { streamId: String(input.streamId).slice(0, 8) })
+          return context.error('no_session', 'Sessão de ditado expirada.', { streamId: input.streamId })
+        }
         sessions.delete(input.streamId)
         if (input.audioBase64) {
           const buffer = Buffer.from(input.audioBase64, 'base64')
           if (buffer.length % 2 === 0 && buffer.length > 0) streaming.feed(session, pcm16ToFloat32(buffer))
         }
-        return { text: streaming.flush(session) }
+        const text = streaming.flush(session)
+        serverDebug('streamStop.ok', { textLen: text.length, pushes: session.pushCount ?? 0 })
+        return { text }
+      },
+      debugLog: async (input) => {
+        if (debugEnabled) {
+          writeDebug('gui', String(input.event).slice(0, 200), input.data ?? {})
+        }
+        return { ok: debugEnabled }
       },
     })
 
@@ -199,8 +261,8 @@ export default Plugin.define({
     })
 
     return async () => {
-      clearInterval(cleanup)
-      sessions.clear()
+      // Não limpar o mapa/timer compartilhados: outras instâncias do mesmo
+      // processo podem estar com sessões de ditado ativas neles.
       await rpcRegistration.dispose()
       await streaming.dispose()
       await engine.dispose()

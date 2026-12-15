@@ -92,6 +92,23 @@ export const VozPt = Rpc.define({
         },
       },
     },
+    debugLog: {
+      input: {
+        type: 'object',
+        properties: {
+          event: { type: 'string' },
+          data: { type: 'object', additionalProperties: true },
+        },
+        required: ['event'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+        additionalProperties: false,
+      },
+    },
   },
   events: {},
 })
