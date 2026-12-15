@@ -168,3 +168,9 @@
 - **Motivo:** pedido do usuário para reversionar a pasta do projeto, gerar novo zip e republicar no GitHub após a correção do bug de envio.
 - **Arquivos afetados:** `package.json` (versão 0.5.1), `CHANGELOG.md` (esta entrada), `src/gui.ts`, `dist/gui-experimental.cjs`, `package-lock.json` (correção do bug de envio, commitada nesta versão), pasta do projeto renomeada para `opencode-voice-v0.5.1/`, `opencode_voice_v0.5.1.zip` (criado, fora do repositório).
 
+## 2026-12-15 (publicação v0.5.1 no GitHub)
+
+- **Decisão/alteração:** publicado no repositório remoto `wgrbiss-spec/opencode-voice` (branch `main`) o commit da v0.5.1 (correção do envio que mantinha o texto na caixa de texto), mais esta entrada de CHANGELOG; o remoto estava em `f65d25a` (v0.5.0).
+- **Motivo:** pedido do usuário para enviar a versão 0.5.1 ao GitHub antes de testar desinstalar e reinstalar pelo GitHub.
+- **Arquivos afetados:** repositório remoto `wgrbiss-spec/opencode-voice` (branch `main` avançada para a v0.5.1), este `CHANGELOG.md` (esta entrada, incluída no push). Nenhum arquivo de código alterado nesta etapa.
+
