@@ -150,3 +150,21 @@
 - **Motivo:** pedido do usuário para atualizar o projeto existente no GitHub com a nova versão antes de apagar o repositório e testar a reinstalação.
 - **Arquivos afetados:** repositório remoto `wgrbiss-spec/opencode-voice` (branch `main` avançada para a v0.5.0), este `CHANGELOG.md` (esta entrada, incluída no push). Nenhum arquivo de código alterado nesta etapa.
 
+## 2026-12-15 (instalação via GitHub)
+
+- **Decisão/alteração:** reinstalado o plugin a partir do GitHub: clone de `wgrbiss-spec/opencode-voice` (commit `f65d25a`, versão 0.5.0) para a pasta do projeto `opencode-voice-v0.5.0/` no workspace, `npm install --omit=dev`, cópia instalada em `~/.config/opencode/plugins/voz-pt` (sem `.git`) e registro no config global com as opções `model: small-int8`, `streamingModel: streaming-pt`, `threads: 4` (sem `debug`). Os plugins `opencode-balance` e `opencode-tray` foram preservados. Nenhuma alteração de código; esta entrada fica apenas local (não commitada).
+- **Motivo:** pedido do usuário para instalar via GitHub e conferir se ficou tudo certo após apagar o repositório anterior e desinstalar.
+- **Arquivos afetados:** `opencode-voice-v0.5.0/` (clone criado), `~/.config/opencode/plugins/voz-pt/` (cópia instalada, com dependências), `~/.config/opencode/opencode.jsonc` (entrada do `voz-pt` restaurada), este `CHANGELOG.md` (esta entrada, somente local).
+
+## 2026-12-15 (envio limpa a caixa de texto)
+
+- **Decisão/alteração:** corrigido o bug em que, ao pressionar enviar durante o ditado, o texto permanecia na caixa de texto. Causa: a recuperação de reset precoce (`recoverFromReset`, criada para a montagem da sessão nova, que não ocorre mais porque o ditado só começa com a sessão montada) tratava o rascunho zerado pelo envio como reset e reescrevia o parcial de volta no composer quando ainda não havia frase commitada. Removida essa recuperação: rascunho zerado durante o ditado agora é sempre tratado como envio (`stopForSend`), sem restaurar nem escrever nada. Também protegido o `stop()`: se o rascunho foi enviado/limpo (`composer.text() === ''`) enquanto a parada finalizava, o texto final do `streamStop` não é mais reinserido na caixa. Teste de regressão `send-clear` criado (parcial sem endpoint + envio; envio durante a parada) — passa; os demais testes seguem verdes, exceto o antigo `reset`, que validava o comportamento removido. Mudanças locais sobre a v0.5.0, ainda não commitadas/publicadas.
+- **Motivo:** relato do usuário — ao pressionar enviar, o texto ditado permanecia na caixa em vez de a caixa ser limpa.
+- **Arquivos afetados:** `src/gui.ts` (remoção do `recoverFromReset`; `writeDraft`/vigia tratam zerado como envio; guarda no `stop()`), `dist/gui-experimental.cjs` (build, também sincronizado para a cópia instalada em `~/.config/opencode/plugins/voz-pt`), `package-lock.json` (devDependencies restauradas no projeto para o build), este `CHANGELOG.md` (esta entrada, somente local).
+
+## 2026-12-15 (versão 0.5.1)
+
+- **Decisão/alteração:** versão do `package.json` elevada de 0.5.0 para 0.5.1 (correção do envio que mantinha o texto na caixa), pasta do projeto renomeada para `opencode-voice-v0.5.1`, commit local e zip de backup `opencode_voice_v0.5.1.zip` gerado na raiz do workspace. Push para o GitHub pendente de token novo do usuário.
+- **Motivo:** pedido do usuário para reversionar a pasta do projeto, gerar novo zip e republicar no GitHub após a correção do bug de envio.
+- **Arquivos afetados:** `package.json` (versão 0.5.1), `CHANGELOG.md` (esta entrada), `src/gui.ts`, `dist/gui-experimental.cjs`, `package-lock.json` (correção do bug de envio, commitada nesta versão), pasta do projeto renomeada para `opencode-voice-v0.5.1/`, `opencode_voice_v0.5.1.zip` (criado, fora do repositório).
+

@@ -324,10 +324,9 @@ function windowSetup(ctx: any) {
     const text = joinText(s.base, joinText(s.committed, s.partial))
     const currentText = s.composer.text()
     if (currentText !== s.lastWritten) {
-      // Rascunho esvaziado = envio do usuário (ou reset da sessão nova):
-      // recupera o reset precoce; fora isso, para sem escrever no rascunho novo.
+      // Rascunho esvaziado = envio do usuário: para na hora, sem restaurar
+      // nem escrever nada no rascunho novo (o texto já foi enviado).
       if (currentText === '' && s.lastWritten !== '') {
-        if (recoverFromReset(s)) return
         stopForSend(s)
         return
       }
@@ -339,25 +338,6 @@ function windowSetup(ctx: any) {
     s.lastWritten = text
     s.baseline = text
     keepEndVisible()
-  }
-
-  /**
-   * Reset precoce do mesmo composer (montagem da sessão nova zera o
-   * rascunho por baixo, sem ser envio): se ainda nenhuma frase foi
-   * commitada e faz <8 s do início, reescreve base+parcial e segue gravando
-   * em vez de desligar. Depois disso (ou com frase commitada), o zero é
-   * tratado como envio de verdade.
-   * @returns {boolean} true se recuperou do reset
-   */
-  function recoverFromReset(s: Dictation) {
-    if (s.committed || Date.now() - s.startedAt > 8_000) return false
-    const restored = joinText(s.base, s.partial)
-    s.composer.setText(restored)
-    s.lastWritten = restored
-    s.baseline = restored
-    keepEndVisible()
-    dbg('recover-reset', { elapsedMs: Date.now() - s.startedAt, partialLen: s.partial.length })
-    return true
   }
 
   /** Envio detectado (rascunho zerado pelo host): encerra e descarta o áudio em fila. */
@@ -631,7 +611,7 @@ function windowSetup(ctx: any) {
         const expected = s.mode === 'replace' ? s.lastWritten : s.baseline
         if (text === expected) return
         if (text === '' && expected !== '') {
-          if (!recoverFromReset(s)) stopForSend(s)
+          stopForSend(s)
         } else if (s.mode === 'replace') {
           dbg('watcher-edit-switch', { textLen: text.length })
           s.mode = 'insert'
@@ -664,7 +644,10 @@ function windowSetup(ctx: any) {
       if (s.streamId) {
         const final = await rpc().streamStop({ streamId: s.streamId, audioBase64: lastChunk })
         const finalText = (final.text || '').trim()
-        if (finalText) {
+        // Rascunho zerado = usuário já enviou durante a parada: não reinserir
+        // o texto final na caixa (o texto enviado é o que já estava nela).
+        const alreadySent = s.composer.text() === ''
+        if (finalText && !alreadySent) {
           if (s.mode === 'replace') {
             s.committed = joinText(s.committed, finalText)
             s.partial = ''
