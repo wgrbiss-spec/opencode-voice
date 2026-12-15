@@ -219,6 +219,8 @@ function windowSetup(ctx: any) {
       if (endpoint && text.trim()) {
         s.composer.insert(text.trim() + ' ')
         s.baseline = s.composer.text()
+        // Mantém o fim do texto visível na rolagem interna do editor do host.
+        try { s.composer.focus() } catch { /* sem foco disponível */ }
       }
       return
     }
@@ -230,6 +232,9 @@ function windowSetup(ctx: any) {
     }
     setPartial(s.partial)
     writeDraft(s)
+    if (endpoint) {
+      try { s.composer.focus() } catch { /* sem foco disponível */ }
+    }
   }
 
   async function drain(s: Dictation) {
@@ -579,7 +584,10 @@ function windowSetup(ctx: any) {
       if (now > graceUntil) {
         insertionTimes.push(now)
         while (insertionTimes.length > 0 && now - insertionTimes[0] > 10_000) insertionTimes.shift()
-        if (insertionTimes.length > 10) disableInline()
+        // Limiar alto de propósito: ditado longo faz o host re-renderizar a
+        // fileira com frequência; a proteção anti-loop real é o throttle de
+        // 300 ms + escrita guardada, não este contador.
+        if (insertionTimes.length > 60) disableInline()
       }
     }
     if (!inlineDisabled && !inlineReady()) setInlineReady(true)

@@ -29,3 +29,21 @@
 - **Decisão/alteração:** publicado no GitHub o `CHANGELOG.md` agora dentro da pasta do projeto, e gerado novo zip de backup `opencode_voice_v1.zip` na raiz do workspace a partir da pasta `opencode-voice/` atualizada.
 - **Motivo:** pedido do usuário para atualizar o repositório remoto e gerar uma nova versão do zip.
 - **Arquivos afetados:** `CHANGELOG.md` (adicionado ao repositório remoto), `opencode_voice_v1.zip` (criado localmente, fora do repositório). Nenhum arquivo de código alterado nesta etapa.
+
+## 2026-12-15 (reinstalação via GitHub)
+
+- **Decisão/alteração:** reinstalado o plugin a partir do GitHub após a pasta local `opencode-voice/` ter sido apagada na limpeza do workspace (o registro global/symlink ficaram órfãos e o ícone sumiu): clone de `wgrbiss-spec/opencode-voice` (commit `060e92f`) de volta para a pasta do projeto, `npm install --omit=dev`, reaproveitando symlink e registro global já existentes e restaurando o registro `./opencode-voice` no `opencode.jsonc` do workspace. Nenhuma alteração de código; esta entrada fica apenas local (não commitada).
+- **Motivo:** pedido do usuário após o ícone de voz sumir da interface.
+- **Arquivos afetados:** `opencode-voice/` (clone recriado), `opencode.jsonc` do workspace (registro `./opencode-voice` restaurado), este `CHANGELOG.md` (esta entrada, somente local). Config global e symlink `voz-pt` já existiam e foram preservados.
+
+## 2026-12-15 (correção do ícone sumido)
+
+- **Decisão/alteração:** reiniciado o serviço em background (`opencode service restart`) para limpar o registro preso da época em que a pasta do projeto estava apagada — o servidor respondia `PluginNotFoundError` para o bundle GUI do `voz-pt` mesmo após o clone, porque as tentativas de carga no período órfão (ENOENT no symlink/destino apagado) haviam derrubado o registro da GUI. Após o restart, o endpoint da GUI do `voz-pt` voltou a servir o bundle e a listagem de plugins ficou limpa.
+- **Motivo:** ícone de voz não voltou após a reinstalação via GitHub; diagnóstico no log do servidor (falhas ENOENT às 14:47–14:48 UTC, antes do clone concluir).
+- **Arquivos afetados:** nenhum arquivo de código alterado; serviço em background reiniciado, este `CHANGELOG.md` (esta entrada, somente local).
+
+## 2026-12-15 (v0.4.0 — anti-briga do inline + foco por frase)
+
+- **Decisão/alteração:** versão 0.4.0. (1) Limiar anti-briga do botão inline elevado de >10 para >60 reinserções em 10 s: ditado longo re-renderiza a fileira do host com frequência e podia estourar o contador antigo, desligando o inline (a proteção anti-loop real continua sendo o throttle de 300 ms + escrita guardada no DOM). (2) Ao encerrar cada frase, o plugin foca o cursor no composer para manter o fim do texto visível na rolagem interna do editor do host. Diagnóstico do sumiço anterior confirmado no log: a causa primária foi a pasta do projeto apagada na limpeza do workspace (symlink/config órfãos, ENOENT) — não o texto longo; o texto longo só expôs o risco do item (1) e a rolagem do editor.
+- **Motivo:** pedido do usuário para descobrir/corrigir o bug do ícone sumido após ditado longo, ver o texto sendo falado sem ficar escondido abaixo da rolagem, e republicar como nova versão.
+- **Arquivos afetados:** `src/gui.ts` (limiar anti-briga; foco por frase), `package.json` (0.4.0), `dist/gui-experimental.cjs` (build), `README.md`, este `CHANGELOG.md`. Commit local; push pendente de token novo do usuário.

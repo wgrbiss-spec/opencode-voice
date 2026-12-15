@@ -61,6 +61,7 @@ npm run build:gui
 
 - A API GUI é experimental (`gui-experimental`) e pode mudar entre versões do OpenCode
 - O botão inline depende do seletor `data-action="composer-submit"` do host; se a estrutura do composer mudar, ele volta automaticamente para a pílula acima do composer
+- A altura do composer é do host (rolagem interna): não há API para fazê-lo crescer para cima. Durante o ditado, o plugin foca o cursor a cada frase encerrada para manter o fim do texto visível na rolagem
 
 ## Licença
 
