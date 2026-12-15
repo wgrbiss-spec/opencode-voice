@@ -144,3 +144,9 @@
 - **Motivo:** pedido do usuário para atualizar a versão no nome da pasta, gerar o zip e preparar a atualização no GitHub.
 - **Arquivos afetados:** `package.json` (versão 0.5.0), `CHANGELOG.md` (esta entrada), `src/gui.ts`, `index.js`, `rpc.js`, `dist/gui-experimental.cjs`, `package-lock.json` (alterações locais acumuladas, commitadas nesta versão), pasta do projeto renomeada para `opencode-voice-v0.5.0/`, `opencode_voice_v0.5.0.zip` (criado, fora do repositório).
 
+## 2026-12-15 (publicação v0.5.0 no GitHub)
+
+- **Decisão/alteração:** atualizado o repositório remoto `wgrbiss-spec/opencode-voice` (branch `main`) com o push dos commits locais `c945e65` (anti-briga do inline + foco por frase, v0.4.0) e `7e1ddca` (v0.5.0: ditado na conversa nova sem criar sessão extra, carregamento único, rolagem automática), mais esta entrada de CHANGELOG; o remoto estava em `060e92f` (v0.3.0).
+- **Motivo:** pedido do usuário para atualizar o projeto existente no GitHub com a nova versão antes de apagar o repositório e testar a reinstalação.
+- **Arquivos afetados:** repositório remoto `wgrbiss-spec/opencode-voice` (branch `main` avançada para a v0.5.0), este `CHANGELOG.md` (esta entrada, incluída no push). Nenhum arquivo de código alterado nesta etapa.
+
