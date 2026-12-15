@@ -1,0 +1,31 @@
+{
+  "name": "opencode-voice",
+  "version": "0.3.0",
+  "description": "Ditado ao vivo em pt-BR no composer do OpenCode (botão + Zipformer streaming) e transcrição local de arquivos (Whisper/sherpa-onnx). Porte do dsh-voz-pt (DeepSeek Harness).",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./gui-experimental": "./dist/gui-experimental.cjs",
+    "./rpc": "./rpc.js"
+  },
+  "scripts": {
+    "build:gui": "vite build"
+  },
+  "files": [
+    "index.js",
+    "rpc.js",
+    "dist/gui-experimental.cjs",
+    "lib"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "latest",
+    "sherpa-onnx-node": "1.13.8"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "solid-js": "^1.9.21",
+    "vite": "^6.4.6",
+    "vite-plugin-solid": "^2.11.17"
+  }
+}
