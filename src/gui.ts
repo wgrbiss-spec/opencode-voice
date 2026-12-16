@@ -177,6 +177,7 @@ type Dictation = {
   streamId: string | null
   queue: string[]
   draining: boolean
+  drainPromise: Promise<void> | null
   stopped: boolean
   discarding: boolean
   restarted: boolean
@@ -382,9 +383,17 @@ function windowSetup(ctx: any) {
     }
   }
 
-  async function drain(s: Dictation) {
-    if (s.draining) return
+  /**
+   * Drena a fila de áudio para o servidor. Se um drain já está em voo,
+   * devolve A PROMISSE dele (em vez de retornar na hora): stop() aguarda o
+   * drain real terminar. O retorno imediato antigo fazia o `while` de stop()
+   * girar em microtasks sem fim (a resposta do push em voo nunca era
+   * processada) e congelava o app ao parar o ditado.
+   */
+  function drain(s: Dictation): Promise<void> {
+    if (s.draining) return s.drainPromise ?? Promise.resolve()
     s.draining = true
+    const run = async () => {
     try {
       while (s.queue.length > 0 && !s.discarding) {
         const chunk = s.queue.shift()!
@@ -414,7 +423,11 @@ function windowSetup(ctx: any) {
       if (!s.stopped) fail(s, error)
     } finally {
       s.draining = false
+      s.drainPromise = null
     }
+    }
+    s.drainPromise = run()
+    return s.drainPromise
   }
 
   function fail(s: Dictation, error: unknown) {
@@ -550,6 +563,7 @@ function windowSetup(ctx: any) {
       streamId: null,
       queue: [],
       draining: false,
+      drainPromise: null,
       stopped: false,
       discarding: false,
       restarted: false,
@@ -638,6 +652,9 @@ function windowSetup(ctx: any) {
     setPhase('stopping')
     cleanupAudio(s)
     try {
+      // drain() devolve a promessa do drain em voo: o await espera o push real
+      // terminar (a resposta chega via macrotask) em vez de girar em
+      // microtasks — que era o congelamento ao parar durante um envio.
       while (s.queue.length > 0 || s.draining) await drain(s)
       let lastChunk = ''
       if (s.sampleLength > 0) lastChunk = bytesToBase64(pcm16(s.sampleBuffer.subarray(0, s.sampleLength)))

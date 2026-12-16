@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## 2026-12-16 (v0.5.2 — zip de backup)
+
+- **Decisão/alteração:** gerado o zip de backup `opencode_voice_v0.5.2.zip` em `/home/SEU_LOGIN/001_01_12_2026/PROGRAMACAO/`, mesmo local e padrão dos anteriores (v0.5.0/v0.5.1): pasta `opencode-voice-v0.5.2/` na raiz do zip, sem `node_modules` — 21 entradas (17 arquivos). Conteúdo conferido: `package.json` na 0.5.2, `src/gui.ts` com a correção do congelamento (6 ocorrências de `drainPromise`), `dist/gui-experimental.cjs` do build validado. A pasta do projeto no workspace já está numerada como `opencode-voice-v0.5.2/` (a cópia foi criada já com o nome da versão nova; a `opencode-voice-v0.5.1/` do usuário permanece intacta). Publicação no GitHub ficou pendente para depois do backup do usuário.
+- **Motivo:** pedido do usuário para zipar a pasta da versão 0.5.2 para backup antes de publicar no GitHub.
+- **Arquivos afetados:** `/home/SEU_LOGIN/001_01_12_2026/PROGRAMACAO/opencode_voice_v0.5.2.zip` (criado), este `CHANGELOG.md` (esta entrada). Nenhum arquivo de código alterado.
+
+## 2026-12-16 (v0.5.2 — validação do usuário)
+
+- **Decisão/alteração:** registrado o teste do usuário no app real após reinício: 11 ciclos de "ditar → parar pelo botão de voz" seguidos (incluindo parar no meio de envios, cenário que congelava), sem nenhum congelamento — confirmação explícita de que "funcionou certinho". Remove a limitação da entrada anterior; classificação final da correção v0.5.2: **APROVADA**.
+- **Motivo:** validação em campo solicitada pelo usuário ("vou testar aqui dez vezes").
+- **Arquivos afetados:** nenhum código alterado; apenas este `CHANGELOG.md` (e a cópia instalada em `~/.config/opencode/plugins/voz-pt/`, sincronizada).
+
+## 2026-12-16 (v0.5.2 — congelamento ao parar o ditado)
+
+- **Decisão/alteração:** versão 0.5.2. Corrigido o congelamento do OpenCode ao clicar no botão de voz para PARAR o ditado. Causa raiz (confirmada por reprodução): em `stop()`, o laço `while (s.queue.length > 0 || s.draining) await drain(s)` girava infinitamente quando havia um `streamPush` em voo (`s.draining === true`), porque `drain()` retornava imediatamente nessa condição sem esperar o drain em andamento. Cada volta do laço agendava uma microtask, e a fila de microtasks nunca esvaziava — o event loop do renderer nunca chegava às macrotasks (resposta de rede do push em voo, renderização, entrada do usuário), então `draining` nunca virava `false`: congelamento permanente, intermitente (dependia de clicar em parar dentro da janela de milissegundos de um push em voo). Correção: `drain()` agora registra a promessa do drain em voo em `s.drainPromise` e a devolve quando chamado durante um drain ativo; `stop()` passa a esperar a promessa real terminar antes de prosseguir (e depois reavalia a fila, que não recebe mais blocos pois o áudio já parou). Validação por reprodução em Node (resposta de RPC simulada via macrotask, watchdog externo): padrão antigo travou indefinidamente (morto pelo watchdog em 3 s); padrão novo concluiu em 90 ms. Testes em `/tmp/opencode/test-stop-inflight.mjs`.
+- **Motivo:** relato do usuário — durante um ditado longo, ao terminar o texto e clicar no botão de voz para parar de transcrever (em vez de clicar em enviar), o OpenCode congelou.
+- **Arquivos afetados:** `src/gui.ts` (campo `drainPromise` em `Dictation`; `drain()` devolve/registra a promessa em voo; comentário no laço de `stop()`), `package.json` (0.5.2), `dist/gui-experimental.cjs` (build), este `CHANGELOG.md`. Instalado em `~/.config/opencode/plugins/voz-pt` (cópia sem `node_modules`, preservando o `node_modules` existente com sherpa-onnx e `@opencode/plugin` 2.5.1 — mesma versão usada no build). Efeito da correção no app aberto: requer reinício do OpenCode.
+
 ## 2026-12-15
 
 - **Decisão/alteração:** criado o arquivo global de instruções `~/.config/opencode/AGENTS.md` contendo o Contrato Obrigatório Compacto, para aplicação em todas as sessões e modelos do OpenCode.
@@ -167,10 +185,4 @@
 - **Decisão/alteração:** versão do `package.json` elevada de 0.5.0 para 0.5.1 (correção do envio que mantinha o texto na caixa), pasta do projeto renomeada para `opencode-voice-v0.5.1`, commit local e zip de backup `opencode_voice_v0.5.1.zip` gerado na raiz do workspace. Push para o GitHub pendente de token novo do usuário.
 - **Motivo:** pedido do usuário para reversionar a pasta do projeto, gerar novo zip e republicar no GitHub após a correção do bug de envio.
 - **Arquivos afetados:** `package.json` (versão 0.5.1), `CHANGELOG.md` (esta entrada), `src/gui.ts`, `dist/gui-experimental.cjs`, `package-lock.json` (correção do bug de envio, commitada nesta versão), pasta do projeto renomeada para `opencode-voice-v0.5.1/`, `opencode_voice_v0.5.1.zip` (criado, fora do repositório).
-
-## 2026-12-15 (publicação v0.5.1 no GitHub)
-
-- **Decisão/alteração:** publicado no repositório remoto `wgrbiss-spec/opencode-voice` (branch `main`) o commit da v0.5.1 (correção do envio que mantinha o texto na caixa de texto), mais esta entrada de CHANGELOG; o remoto estava em `f65d25a` (v0.5.0).
-- **Motivo:** pedido do usuário para enviar a versão 0.5.1 ao GitHub antes de testar desinstalar e reinstalar pelo GitHub.
-- **Arquivos afetados:** repositório remoto `wgrbiss-spec/opencode-voice` (branch `main` avançada para a v0.5.1), este `CHANGELOG.md` (esta entrada, incluída no push). Nenhum arquivo de código alterado nesta etapa.
 
