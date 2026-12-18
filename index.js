@@ -91,6 +91,34 @@ export default Plugin.define({
     const serverDebug = (event, data) => {
       if (debugEnabled) writeDebug('server', event, { loc: ctx.location?.directory, ...data })
     }
+
+    // --- Pré-carregamento (warm-up) do ditado -----------------------------
+    // O modelo Zipformer (~149 MB) e o recognizer sherpa-onnx são carregados
+    // na primeira chamada a `streamStart`, que no Windows é lenta. Aqui fazemos
+    // isso em background já na ativação do plugin: download/verificação do
+    // modelo + recognizer em memória. O clique no botão PT só cria uma sessão
+    // (barato) e fica vermelho/gravando de imediato.
+    // `void` + try/catch: o aquecimento nunca bloqueia nem derruba o setup.
+    let warmupCancelled = false
+    if (config.preloadStreaming && config.streamingEnabled) {
+      void (async () => {
+        try {
+          manager.prepare(config.streamingModel)
+          await manager.settled()
+          if (warmupCancelled) return
+          const files = await manager.ensureReady(config.streamingModel)
+          if (!files || warmupCancelled) return
+          await streaming.preload(files, Math.min(4, config.threads))
+          if (warmupCancelled) return
+          serverDebug('preload.ready')
+          logger.debug('[voz-pt] modelo streaming pré-carregado — botão PT pronto para uso instantâneo')
+        } catch (error) {
+          serverDebug('preload.error', { error: String(error?.message ?? error) })
+          logger.warn(`[voz-pt] falha ao pré-carregar o modelo streaming: ${error?.message ?? error}`)
+        }
+      })()
+    }
+
     if (!sharedStreamSessions.timer) {
       sharedStreamSessions.timer = setInterval(() => {
         const now = Date.now()
@@ -261,6 +289,7 @@ export default Plugin.define({
     })
 
     return async () => {
+      warmupCancelled = true
       // Não limpar o mapa/timer compartilhados: outras instâncias do mesmo
       // processo podem estar com sessões de ditado ativas neles.
       await rpcRegistration.dispose()

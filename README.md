@@ -8,6 +8,7 @@ Tudo roda localmente: nada de áudio sai da máquina e nada é enviado automatic
 
 - **Botão inline 🎙 PT** ao lado do botão enviar do composer (injeção no DOM via `button[data-action="composer-submit"]`, com fallback para a pílula "Ditar PT" se a estrutura mudar)
 - **Streaming em tempo real**: microfone (`getUserMedia`) → blocos PCM16 ~200 ms via RPC → Zipformer pt-BR com hipóteses parciais e fim de frase por endpointing (~1,2 s de silêncio)
+- **Pré-carregamento do modelo**: o Zipformer e o reconhecedor são carregados em memória em background já na ativação do plugin — o botão 🎙 PT fica pronto para gravar de imediato (sem a demora do primeiro clique, comum no Windows)
 - **Para sozinho ao enviar**: clicar em enviar/Enter encerra o ditado em até ~250 ms, descarta o áudio em fila e não escreve no rascunho novo; só volta a ditar com novo clique
 - Se você editar o texto durante o ditado, o plugin para de sobrescrever e insere as frases seguintes no cursor
 - **Tool de arquivo** `voz_pt_transcrever_audio`: transcreve um `.wav` (qualquer sampleRate/canais, convertido para mono 16 kHz) com Whisper local
@@ -43,6 +44,16 @@ Registre o plugin no **config global** `~/.config/opencode/opencode.jsonc` (é d
 ```
 
 Opcionalmente, copie para `.opencode/plugins/voz-pt/` num projeto para a tool de arquivo funcionar sem o registro global.
+
+### Pré-carregamento (padrão: ativo)
+
+Ao iniciar, o plugin baixa/verifica o modelo streaming (~149 MB) e carrega o reconhecedor em memória em background, sem bloquear a abertura do OpenCode. O primeiro clique no botão 🎙 PT só cria a sessão de gravação (rápido) e já fica vermelho/ouvindo, em vez de esperar o carregamento do modelo. Se o clique acontecer antes do aquecimento terminar, ele reaproveita a mesma carga em andamento (não carrega duas vezes). Para desativar:
+
+```jsonc
+"options": { "model": "small-int8", "streamingModel": "streaming-pt", "threads": 4, "preloadStreaming": false }
+```
+
+O download/verificação também pode ser acompanhado no log de debug (`"debug": true`): eventos `preload.ready` / `preload.error` em `~/.local/share/opencode/voz-pt-debug.log`.
 
 ## Uso
 

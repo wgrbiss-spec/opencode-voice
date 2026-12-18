@@ -1,4 +1,17 @@
+## 2026-12-18 (v0.6.0 — instalação e teste no Linux)
+
+- **Decisão/alteração:** v0.6.0 (criada no Windows) instalada e testada neste notebook Linux: pasta normalizada (nomes com `\` do zip Windows viraram subpastas reais), cópia instalada em `~/.config/opencode/plugins/voz-pt` substituída preservando `node_modules` (sherpa-onnx) e os modelos já baixados em `~/.dsh/voz-pt`; backup da 0.5.2 em `/tmp/opencode/voz-pt-0.5.2-backup-20261218094938`. Nenhuma alteração de código nesta etapa — diff contra a 0.5.2 restrito a `index.js`, `lib/config.js`, `lib/streaming-engine.js`, `package.json`/`package-lock.json` (só versão), `README.md` e este changelog; bundle da GUI inalterado (mesmo SHA256).
+- **Motivo:** pedido do usuário — passar a versão seis com a correção do pré-carregamento para instalar e conferir aqui no Linux (no Windows a primeira carga era lenta), como feito com o opencode-balance.
+- **Verificação:** sintaxe conferida em todos os JS; teste de concorrência com loader simulado (`preload` + `createSession` simultâneos = 1 chamada de loader, 1 reconhecedor; padrão `preloadStreaming` true/false; erro após dispose); `setup` real com ctx simulado: retornou em 1 ms com o warm-up em background, modelo verificado e reconhecedor carregado em ~3 s (modelos já em disco), `streamStart` ready e `streamPush` de silêncio sem erro. Ditado com voz real e clique no botão PT na GUI não foram exercitados nesta sessão (dependem da janela do app recarregar o plugin).
+- **Arquivos afetados:** `~/.config/opencode/plugins/voz-pt/**` (cópia instalada), este `CHANGELOG.md`.
+
 # CHANGELOG
+
+## 2026-12-18 (v0.6.0 — pré-carregamento do modelo streaming)
+
+- **Decisão/alteração:** versão 0.6.0. O modelo Zipformer e o reconhecedor sherpa-onnx passam a ser pré-carregados em background já na ativação do plugin (`setup`), em vez de só no primeiro clique no botão 🎙 PT. O aquecimento faz `manager.prepare()` + `manager.settled()` (download/verificação dos ~149 MB na primeira vez) e depois `streaming.preload()` (recognizer em memória), sem bloquear o startup. Novo método `preload()` em `StreamingEngine` e `#ensure()` com promise de carga em voo compartilhada: aquecimento e clique concorrentes carregam o modelo uma única vez. Nova opção `preloadStreaming` (padrão `true`, `false` desativa). Eventos de debug `preload.ready`/`preload.error`; `warmupCancelled` na limpeza do plugin. README atualizado.
+- **Motivo:** relato do usuário — no Linux o botão de voz responde rápido, mas no Windows demora a carregar ao pressionar para falar; queria o modelo sempre em memória para clique instantâneo (botão ficar vermelho/ouvindo na hora).
+- **Arquivos afetados:** `index.js` (aquecimento no setup + flag de cancelamento), `lib/config.js` (`preloadStreaming`), `lib/streaming-engine.js` (`preload()` + carga em voo deduplicada), `README.md`, `package.json` (0.6.0), `package-lock.json`, este `CHANGELOG.md`. Validação: teste com loader simulado — `preload` + `createSession` concorrentes geram 1 reconhecedor / 1 chamada de loader; opção padrão `true` e `false` respeitadas. Bundle da GUI (`dist/gui-experimental.cjs`) não mudou: a correção é apenas no lado servidor. Pasta do projeto renomeada para `opencode-voice-v0.6.0/` e zip `opencode-voice-v0.6.0.zip` gerado na raiz do workspace (com a pasta versionada dentro). Código também sincronizado na instalação `C:\Users\LENOVO\opencode-plugins\opencode-voice` (node_modules preservado).
 
 ## 2026-12-16 (v0.5.2 — zip de backup)
 

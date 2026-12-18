@@ -1,6 +1,6 @@
 {
   "name": "opencode-voice",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Ditado ao vivo em pt-BR no composer do OpenCode (botão + Zipformer streaming) e transcrição local de arquivos (Whisper/sherpa-onnx). Porte do dsh-voz-pt (DeepSeek Harness).",
   "type": "module",
   "main": "./index.js",
